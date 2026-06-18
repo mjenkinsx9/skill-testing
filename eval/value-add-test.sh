@@ -71,22 +71,36 @@ skill_dir="$1"
 tp="$skill_dir/test-prompts.md"
 [[ -f "$tp" ]] || { echo "error: no test-prompts.md in $skill_dir (need positive seeds)" >&2; exit 2; }
 
-# Extract positive prompts: numbered list lines under the "Positive" heading.
-# The block ends at the NEXT heading of any kind (not only one titled "Negative"),
-# so a "## Counter-examples"-style section can't leak negative prompts into the
-# seed set. Strip the leading number and surrounding quotes.
+# Extract positive prompts. Two fixture formats are supported:
+#   canonical: 'y | prompt' rows (the test-prompts.md template format, and the
+#              only format trigger-accuracy accepts) — a 'y' row is a positive
+#              wherever it appears, so no heading tracking is needed;
+#   legacy:    numbered list lines under the "Positive" heading. The block ends
+#              at the NEXT heading of any kind (not only one titled "Negative"),
+#              so a "## Counter-examples"-style section can't leak negative
+#              prompts into the seed set. Number and quotes are stripped.
+# Canonical rows win when both formats are present.
 # (read loop instead of mapfile — portable to bash 3.2 on macOS)
 positives=()
 while IFS= read -r line; do
     positives+=("$line")
 done < <(
     awk '
+        /^[[:space:]]*[yY][[:space:]]*\|/ {
+            sub(/^[[:space:]]*[yY][[:space:]]*\|[[:space:]]*/, "")
+            canon[++nc]=$0
+            next
+        }
         /^#+/ { if (grab && $0 !~ /[Pp]ositive/) grab=0 }   # any non-positive heading ends the block
         /^#+.*[Pp]ositive/ {grab=1; next}
         grab && /^[0-9]+\./ {
             sub(/^[0-9]+\.[ \t]*/, "")
             gsub(/^["\x27]|["\x27][ \t]*$/, "")
-            print
+            legacy[++nl]=$0
+        }
+        END {
+            n = (nc > 0) ? nc : nl
+            for (i = 1; i <= n; i++) print (nc > 0) ? canon[i] : legacy[i]
         }
     ' "$tp"
 )
